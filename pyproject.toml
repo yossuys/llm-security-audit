@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==83.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-security-audit"
+version = "0.1.0"
+description = "Offline static audit of local models and agent settings"
+readme = "README.md"
+license = "0BSD"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+harness = ["PyYAML==6.0.4"]
+test = ["pytest==9.0.2"]
+
+[project.scripts]
+llm-audit = "llm_security_audit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

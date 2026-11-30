@@ -1,0 +1,23 @@
+# config/local.toml にコピーし、実在するモデル専用フォルダのみ指定します。
+# 自動検出も含める場合は true に設定します。
+auto = false
+
+[roots]
+# ollama = ["/Volumes/ExternalSSD/ollama-models"]
+# lmstudio = ["/Volumes/ExternalSSD/LMStudioModels"]
+# llamacpp = ["/Volumes/ExternalSSD/llama-models"]
+# hermes = ["~/.hermes/models"]
+# huggingface = ["/Volumes/ExternalSSD/huggingface/hub"]
+# custom = ["/Volumes/ExternalSSD/local-models"]
+
+[expected_sha256]
+# 配布元から独立して確認した SHA-256 を、小文字の16進数64文字で指定します。
+# "/Volumes/ExternalSSD/local-models/example.gguf" = "<sha256>"
+
+[scanner]
+# 対応する ModelAudit をオフラインで準備した専用 venv を明示的に指定します。
+# python = "/absolute/path/to/separate-modelaudit-venv/bin/python"
+
+[gguf_radar]
+# macOS隔離を検証済みの、固定コミットを入れた別の専用venvを指定します。
+# python = "/absolute/path/to/separate-gguf-radar-venv/bin/python"

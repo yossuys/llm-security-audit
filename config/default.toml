@@ -1,0 +1,13 @@
+# これらは --config 未指定時の組み込み既定値です。
+auto = true
+max_entries = 50000
+max_depth = 14
+discovery_seconds = 60
+hash_seconds = 1800
+metadata_bytes = 33554432
+text_bytes = 262144
+scanner_seconds = 120
+scanner_bytes = 42949672960
+scanner_memory_mib = 3072
+jobs = 1
+allowed_domains = ["huggingface.co", "github.com", "opensource.org", "apache.org", "spdx.org"]
