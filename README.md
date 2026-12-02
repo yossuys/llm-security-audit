@@ -14,6 +14,8 @@ The demo uses a synthetic GGUF. The dashboard lists the built-in scan and shows 
 
 ## First five minutes
 
+[One-command detection demo](#one-command-detection-demo) · [Security policy](SECURITY.md) · [Network and data handling](docs/privacy.md)
+
 Try the built-in scanner on two synthetic GGUF files, then compare the results in your browser. You need macOS and Python 3.12 or later. The demo uses Python's standard library.
 
 ### 1. Download and open the project
@@ -60,6 +62,18 @@ Select **English** at the top of the dashboard. Open **Models → Open model det
 The built-in scan checks GGUF headers, metadata, tensor descriptors, and chat templates. This demo leaves trailing-data detection to the optional engines. On macOS, ModelAudit and GGUF Radar both detected the 39-byte addition when enabled on equivalent synthetic samples. [macOS verification results (Japanese)](docs/phase1-native-verification.md#合成サンプルの結果)
 
 Use **Findings** to see why something was flagged and **Audit history** to revisit a run. Press `Ctrl+C` in Terminal to stop the dashboard.
+
+## One-command detection demo
+
+On GitHub, select the `main` branch and choose **Code → Download ZIP**. From the extracted folder, run the command below with Python 3.12 or later.
+
+```sh
+python3 -B -I examples/demo_static_scan.py
+```
+
+The demo creates two identical synthetic GGUFs with different extensions and scans them in a disposable directory. The built-in check reports `NO_FINDINGS` for `normal.gguf` and `FORMAT_MISMATCH` for `mismatch.safetensors`. Both files have the same SHA-256. ModelAudit is `NOT_SCANNED`, so the scan returns code `3` for incomplete coverage. Read the finding and the coverage separately. The script removes its temporary files after printing the summary.
+
+[Watch the 30-second demo (MP4)](docs/static-scan-demo.mp4)
 
 ## CLI language
 

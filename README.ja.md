@@ -14,6 +14,8 @@
 
 ## 最初の5分
 
+[1コマンドで検出を再現](#1コマンドで検出を再現) · [脆弱性の報告](SECURITY.md) · [通信とデータの取り扱い](docs/privacy.md)
+
 ### 1. 入手して開く
 
 1. **Assets → Source code (zip)** を選び、ダウンロードしたZIPをFinderでダブルクリックして展開します。 [v0.2.1リリースページ](https://github.com/yossuys/llm-security-audit/releases/tag/v0.2.1)
@@ -63,6 +65,8 @@ PYTHONPATH=src python3 -B -m llm_security_audit --lang en scan --help
 
 ## 合成サンプルで試す
 
+[ターミナルだけで検出を試す](#1コマンドで検出を再現)こともできます。
+
 手順1の後、同じターミナルで以下を実行します。正常な合成GGUFと、末尾に無害なテキスト39バイトを加えた合成GGUFを一時フォルダに作り、その2ファイルだけを検査します。結果も同じ一時フォルダに保存します。
 
 ```sh
@@ -91,6 +95,18 @@ PYTHONPATH=src python3 -B -m llm_security_audit --state-dir "$demo_dir/state" da
 このデモでは末尾のテキストは検出事項に出ません。ModelAuditとGGUF Radarを有効にした別の実機検証では、両エンジンが同じ種類の末尾データを検出しました。 [実機検証記録](docs/phase1-native-verification.md#合成サンプルの結果)
 
 ![ローカルAI監査の流れ。モデルの静的検査、Hermesの権限確認、ファイルと設定の差分検知。結果はこのMacに保存されます。](docs/audit-overview.ja.png)
+
+## 1コマンドで検出を再現
+
+GitHub で `main` ブランチを選び、**Code → Download ZIP** からダウンロードします。展開したフォルダで、Python 3.12 以降を使って以下を実行します。
+
+```sh
+python3 -B -I examples/demo_static_scan.py
+```
+
+一時フォルダに同じ内容の合成 GGUF を拡張子だけ変えて作ります。内蔵検査では `normal.gguf` が `NO_FINDINGS`、`mismatch.safetensors` が `FORMAT_MISMATCH`（拡張子と内容の不一致）です。2件の SHA-256 は一致します。ModelAudit は `NOT_SCANNED` のため、監査の終了コードは一部未検査を示す `3` です。検出内容と検査範囲はそれぞれ確認できます。スクリプトは要約を表示し、一時ファイルを削除します。
+
+[30秒デモを見る（MP4）](docs/static-scan-demo.mp4)
 
 ## どんな人に向いているか
 
