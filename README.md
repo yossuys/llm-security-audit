@@ -12,7 +12,7 @@ Try the built-in scanner on two synthetic GGUF files, then compare the results i
 
 ### 1. Download and open the project
 
-1. On the [v0.2.0 release page](https://github.com/yossuys/llm-security-audit/releases/tag/v0.2.0), choose **Assets → Source code (zip)**. You can also choose **Code → Download ZIP** from the repository's main page. Double-click the ZIP in Finder to extract it.
+1. From the repository’s main page on GitHub, choose **Code → Download ZIP** with the `main` branch selected. Double-click the ZIP in Finder to extract it.
 2. Open **Terminal** and run `python3 --version`. If Python is missing or older than 3.12, use the macOS installer from Python.org and reopen Terminal. [Python for macOS](https://www.python.org/downloads/macos/)
 3. In Terminal, type `cd` followed by a space. Drag the extracted folder containing `README.md` and `src` into Terminal and press Return.
 
@@ -42,7 +42,7 @@ PYTHONPATH=src python3 -B -m llm_security_audit --state-dir "$demo_dir/state" da
 
 Copy the entire URL printed in Terminal, including the part after the port, and open it in a browser on the same Mac. Keep Terminal running while you view the results. The last part of the URL is a temporary access token.
 
-The v0.2.0 dashboard uses Japanese labels. Select **モデル** (Models), then under **モデル詳細を開く** (Open model details), choose a model and expand its `.gguf` filename. The **関連ファイル** (Files) table shows the SHA-256 fingerprint and finding count. The line below it shows the reported status of each check.
+Select **English** at the top of the dashboard. Open **Models → Open model details**, then choose a model. Expand its `.gguf` filename if needed. **Files** shows the SHA-256 fingerprint and finding count. **Scanner results** shows each engine’s version and result.
 
 | What to look for | `normal.gguf` | `trailing-data.gguf` |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ The v0.2.0 dashboard uses Japanese labels. Select **モデル** (Models), then u
 
 The built-in scan checks GGUF headers, metadata, tensor descriptors, and chat templates. This demo leaves trailing-data detection to the optional engines. On macOS, ModelAudit and GGUF Radar both detected the 39-byte addition when enabled on equivalent synthetic samples. [macOS verification results (Japanese)](docs/phase1-native-verification.md#合成サンプルの結果)
 
-Use **検出事項** (Findings) to see why something was flagged and **監査履歴** (Audit history) to revisit a run. Press `Ctrl+C` in Terminal to stop the dashboard.
+Use **Findings** to see why something was flagged and **Audit history** to revisit a run. Press `Ctrl+C` in Terminal to stop the dashboard.
 
 ## Scan your own GGUF
 
@@ -108,7 +108,7 @@ PYTHONPATH=src python3.12 -m llm_security_audit setup-scanners \
   --dest "$PWD/.venv-radar-setup"
 ```
 
-To install both in one setup, add `--engine modelaudit --wheelhouse /path/to/modelaudit-wheels` to the GGUF Radar example. Use an unused path for the destination. After a successful setup, replace the `--config config/local.example.toml` argument in the scan command with `--config /path/to/scanners.toml` using the file generated in your chosen destination. Repeat the scan to record the additional results. [Scanner comparison and setup details (Japanese)](docs/gguf-radar.md)
+To install both in one setup, add `--engine modelaudit --wheelhouse /path/to/modelaudit-wheels` to the GGUF Radar example. Use an unused path for the destination. After a successful setup, replace the `--config config/local.example.toml` argument in the scan command with `--config /path/to/scanners.toml` using the file generated in your chosen destination. Repeat the scan to record the additional results. In model details, **GGUF Radar coverage** shows the reported verdict, the limits of the partial scan, and how many tensors were eligible for zero-scale checks. The actual number scanned is shown as **Unknown** when Radar does not report it. [Scanner comparison and setup details (Japanese)](docs/gguf-radar.md)
 
 ## Optional command installation
 

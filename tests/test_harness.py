@@ -11,7 +11,7 @@ from email.parser import BytesParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from llm_security_audit.cli import main
 from llm_security_audit.dashboard import DashboardHandler
@@ -219,6 +219,25 @@ class DashboardTests(HarnessFixture):
         self.assertEqual(self.request("models?q=first&q=second")[0], 400)
         self.assertEqual(self.request(method="HEAD")[2], b"")
 
+    def test_language_switch_keeps_authenticated_route_and_filters(self):
+        for route, heading in {
+            "": "Overview", "models": "Models", "findings": "Findings",
+            "harness": "Hermes audit", "history": "Audit history", "settings": "Settings",
+        }.items():
+            with self.subTest(route=route):
+                code, _, body = self.request(f"{route}?lang=en")
+                self.assertEqual(code, 200)
+                self.assertIn(b"<html lang='en'>", body)
+                self.assertIn(f"<h1>{heading}</h1>".encode(), body)
+                self.assertIn(b'/local-test-credential/models?lang=en', body)
+        code, _, body = self.request("findings?lang=en&kind=harness&severity=HIGH")
+        self.assertEqual(code, 200)
+        self.assertIn(b'name="lang" value="en"', body)
+        self.assertIn(b'/local-test-credential/findings?kind=harness&amp;severity=HIGH&amp;lang=ja', body)
+        self.assertIn(b"<html lang='ja'>", self.request("findings?lang=unknown")[2])
+        self.assertEqual(self.request("findings?lang=en&lang=ja")[0], 400)
+        self.assertEqual(self.request("/wrong-credential/findings?lang=en")[0], 404)
+
     @unittest.skipUnless(YAML_AVAILABLE, "PyYAML harness optional dependency")
     def test_review_requires_same_origin_and_csrf_and_updates_only_audit_db(self):
         target = self.write("config.yaml", "approvals: {mode: 'off'}\n")
@@ -233,7 +252,12 @@ class DashboardTests(HarnessFixture):
         self.assertEqual(self.request("review", method="POST", form=form)[0], 403)
         self.assertEqual(self.request("review", method="POST", origin="http://127.0.0.1:8812",
                                       form={**form, "csrf": "bad-token"})[0], 403)
-        self.assertEqual(self.request("review", method="POST", origin="http://127.0.0.1:8812", form=form)[0], 303)
+        code, headers, _ = self.request("review?lang=en", method="POST", origin="http://127.0.0.1:8812", form=form)
+        self.assertEqual(code, 303)
+        redirect = urlsplit(headers["Location"])
+        self.assertEqual(redirect.path, "/local-test-credential/findings")
+        self.assertEqual(parse_qs(redirect.query), {"kind": ["harness"], "run": [str(report["run_id"])], "lang": ["en"]})
+        self.assertIn(b"<html lang='en'>", self.request(headers["Location"])[2])
         code, _, body = self.request("export?kind=harness")
         self.assertEqual(code, 200)
         review = next(f for f in json.loads(body)["profiles"][0]["findings"] if f["id"] == finding["id"])
