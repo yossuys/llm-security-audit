@@ -1,8 +1,77 @@
 # LLM Security Audit v0.2.0
 
-macOS向けのローカルAI監査ツール（実験版）です。ダウンロードしたモデルを使う前に点検し、使い始めた後はファイルや設定の変化を記録できます。
+MacにあるGGUFを、モデルのロードや実行をせずに点検するツールです。GGUFのヘッダーやチャットテンプレートを調べ、何が検出され、どの検査が実施されたかをブラウザーで確認できます。
 
-[合成サンプルで試す](#最初の5分) · [検査機能の全体像](#検査機能の全体像)
+[手元のGGUFをチェックする](#最初の5分) · [合成サンプルで試す](#合成サンプルで試す) · [検査機能の全体像](#検査機能の全体像)
+
+## 最初の5分
+
+### 1. 入手して開く
+
+1. GitHubのこのページで **Code → Download ZIP** を選び、ダウンロードしたZIPをFinderでダブルクリックして展開します。
+2. Macの「ターミナル」を開き、`python3 --version` と入力してReturnを押します。Python 3.12以上が表示されれば準備完了です。見つからない場合や3.11以前の場合は、Python公式サイトの **macOS installer** で導入し、ターミナルを開き直してください。 [PythonのmacOS版](https://www.python.org/downloads/macos/)
+3. ターミナルに `cd` と入力し、半角スペースを1つ入れます。Finderから展開したフォルダ（中に `README.md` と `src` があるフォルダ）をターミナルへドラッグし、Returnを押します。
+
+ここまでで内蔵検査とダッシュボードが使えます。アプリの追加インストールや `pip` は不要です。以下のコマンドは同じターミナルで実行します。
+
+### 2. GGUFを1ファイルだけ検査する
+
+次の1行をターミナルに貼り付けます。まだReturnは押さず、`--path` の後に半角スペースを1つ入れて、Finderから調べたい **.ggufファイル** をドラッグします。ファイルのパスが入力されたらReturnを押します。
+
+```sh
+PYTHONPATH=src python3 -B -m llm_security_audit --config config/local.example.toml scan --file-only --progress --path
+```
+
+指定したファイル1件を読み取り専用で検査します。大きなファイルでは、進捗に表示されるSHA-256（ファイル全体の指紋）の計算に時間がかかります。端末にJSONが表示されて入力待ちに戻ったら、次へ進んでください。外部スキャナーをまだ有効にしていない場合、検査全体の結果は `INCOMPLETE`（一部未検査）になります。
+
+手元のモデルを使う前に操作を確かめたい場合は、[合成サンプル](#合成サンプルで試す)を使えます。
+
+### 3. ダッシュボードを開いて結果を見る
+
+```sh
+PYTHONPATH=src python3 -B -m llm_security_audit dashboard
+```
+
+ターミナルに表示された `http://127.0.0.1:…` から始まるURLを、末尾までコピーして同じMacのブラウザーで開きます。ターミナルは開いたままにします。URLの末尾は起動ごとに変わる認証情報です。
+
+| 見たいこと | 画面のどこを見るか |
+| --- | --- |
+| 検査したファイルと結果 | **モデル → モデル詳細を開く → モデル名 → ファイル名**。SHA-256、検出数、エンジンごとの結果が表示されます。 |
+| なぜ検出されたか | **検出事項** で該当項目を展開します。検出根拠、重大度、検査したエンジンが表示されます。 |
+| 前回や過去の結果 | **監査履歴** から監査番号を選びます。 |
+
+**検出あり**は確認すべき箇所が見つかった状態です。**検出なし**は実施した検査で該当がなかった状態です。**一部未検査**が出たら、モデル詳細でどの検査が実施されなかったか確認できます。この手順で実施するのは内蔵検査です。GGUFの末尾に追加されたデータなども調べるには、[外部スキャナーのセットアップ](#外部スキャナーのセットアップ)に進んでください。
+
+見終わったら、起動に使ったターミナルで `Ctrl+C` を押します。結果はこのMacに保存されるので、次回も同じコマンドで開けます。検査したはずのモデルが表示されない場合は、モデル検査とダッシュボードに同じ `--state-dir` を指定しているか確認してください。この3ステップでは、どちらも同じ既定の保存先を使います。
+
+## 合成サンプルで試す
+
+手順1の後、同じターミナルで以下を実行します。正常な合成GGUFと、末尾に無害なテキスト39バイトを加えた合成GGUFを一時フォルダに作り、その2ファイルだけを検査します。結果も同じ一時フォルダに保存します。
+
+```sh
+demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/llm-audit-demo.XXXXXX")
+mkdir "$demo_dir/models"
+python3 -B examples/make_sample_gguf.py "$demo_dir/models/normal.gguf"
+cp "$demo_dir/models/normal.gguf" "$demo_dir/models/trailing-data.gguf"
+printf '%s' 'Synthetic non-executable trailing text.' >> "$demo_dir/models/trailing-data.gguf"
+PYTHONPATH=src python3 -B -m llm_security_audit --config config/local.example.toml \
+  --state-dir "$demo_dir/state" scan --path "$demo_dir/models"
+```
+
+続けて、**同じターミナル**でデモ用のダッシュボードを起動します。手順3と同じように表示されたURLを開き、**モデル**で2件を比較してください。
+
+```sh
+PYTHONPATH=src python3 -B -m llm_security_audit --state-dir "$demo_dir/state" dashboard
+```
+
+| 今回のチェック | `normal.gguf` | `trailing-data.gguf` |
+| --- | --- | --- |
+| 内蔵検査（ヘッダー・メタデータ・テンソル記述子） | 検出なし | 検出なし |
+| SHA-256（ファイル全体の指紋） | 計算済み | 正常版とは異なる値 |
+| ModelAudit | 未検査（`NOT_SCANNED`） | 未検査（`NOT_SCANNED`） |
+| GGUF Radar | 未設定のため表示なし | 未設定のため表示なし |
+
+このデモでは末尾のテキストは検出事項に出ません。ModelAuditとGGUF Radarを有効にした別の実機検証では、両エンジンが同じ種類の末尾データを検出しました。 [実機検証記録](docs/phase1-native-verification.md#合成サンプルの結果)
 
 ![ローカルAI監査の流れ。モデルの静的検査、Hermesの権限確認、ファイルと設定の差分検知。結果はこのMacに保存されます。](docs/audit-overview.ja.png)
 
@@ -30,56 +99,9 @@ macOS向けのローカルAI監査ツール（実験版）です。ダウンロ�
 
 **「検出0件」は、実施した検査の結果です。** レポートでは実施済みと未実施の検査を確認できます。未知のバックドアや、実モデルの応答が安全かどうかは評価範囲外です。 [検査の限界](docs/limitations.md)
 
-## 最初の5分
+## 任意のインストール
 
-正常な合成GGUFと、同じファイルの末尾に無害なテキスト39バイトを足した版を比べます。macOSのターミナルで、リポジトリ直下から実行してください。Python 3.12以降の標準ライブラリを使い、監査対象と保存先はこの手順で作る一時ディレクトリに限定します。
-
-| この手順で確認する項目 | `normal.gguf` | `trailing-data.gguf` |
-| --- | --- | --- |
-| 内蔵検査（GGUFヘッダー、メタデータ、テンソル記述子） | 検出事項なし | 検出事項なし |
-| SHA-256（ファイル全体） | 計算済み | 計算済み。正常版と異なる値 |
-| ModelAudit | 未実施（`NOT_SCANNED`） | 未実施（`NOT_SCANNED`） |
-| GGUF Radar | 未実施（未設定のためレポートに項目なし） | 未実施（未設定のためレポートに項目なし） |
-
-総合結果の `INCOMPLETE` と `scan` の終了コード `3` は、この例ではModelAuditが未実施であることを示します。内蔵検査の検出0件と、末尾データの検査状況は別々に確認できます。
-
-```sh
-(
-  set -e
-  demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/llm-audit-demo.XXXXXX")
-  mkdir "$demo_dir/models"
-  python3.12 -B examples/make_sample_gguf.py "$demo_dir/models/normal.gguf"
-  cp "$demo_dir/models/normal.gguf" "$demo_dir/models/trailing-data.gguf"
-  printf '%s' 'Synthetic non-executable trailing text.' >> "$demo_dir/models/trailing-data.gguf"
-
-  demo_audit() {
-    PYTHONPATH=src python3.12 -B -m llm_security_audit \
-      --config config/local.example.toml --state-dir "$demo_dir/state" "$@"
-  }
-
-  scan_status=0
-  demo_audit scan --path "$demo_dir/models" || scan_status=$?
-  case "$scan_status" in
-    0|3) ;;
-    *) exit "$scan_status" ;;
-  esac
-  demo_audit report --format html > "$demo_dir/report.html"
-  printf 'scan の終了コード %s\nHTMLレポート %s\n' "$scan_status" "$demo_dir/report.html"
-)
-```
-
-表示されたHTMLレポートを開き、「ファイル別結果」で2件を比較します。手元のPythonのコマンド名が異なる場合は `python3.12` を置き換えてください。
-
-外部スキャナーを有効にした実機検証では、同種の合成サンプルで次の結果を確認しました。 [実機検証記録](docs/phase1-native-verification.md#合成サンプルの結果)
-
-| 外部スキャナー | 正常な合成GGUF | 末尾に無害な39バイトを追加した合成GGUF |
-| --- | --- | --- |
-| ModelAudit | 検出事項なし（`NO_FINDINGS`） | 末尾データを検出（`FINDINGS`） |
-| GGUF Radar | 検出事項なし（`CLEAN`、部分検査） | 末尾の追加39バイトを検出（`SUSPICIOUS`） |
-
-## インストール
-
-ローカルに用意した依存関係を使ってインストールすると、`llm-audit` コマンドも使えます。
+`llm-audit` コマンドで実行したい場合の手順です。事前に取得したwheelを使います。
 
 ```sh
 python3.12 -m venv .venv
