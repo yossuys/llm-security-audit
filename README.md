@@ -27,7 +27,7 @@ python3 -B examples/make_sample_gguf.py "$demo_dir/models/normal.gguf"
 cp "$demo_dir/models/normal.gguf" "$demo_dir/models/trailing-data.gguf"
 printf '%s' 'Synthetic non-executable trailing text.' >> "$demo_dir/models/trailing-data.gguf"
 PYTHONPATH=src python3 -B -m llm_security_audit --config config/local.example.toml \
-  --state-dir "$demo_dir/state" scan --path "$demo_dir/models"
+  --lang en --state-dir "$demo_dir/state" scan --path "$demo_dir/models"
 ```
 
 When the prompt returns, continue to the dashboard. This demo is expected to return exit code `3` and record `INCOMPLETE` because ModelAudit is unconfigured.
@@ -55,12 +55,21 @@ The built-in scan checks GGUF headers, metadata, tensor descriptors, and chat te
 
 Use **Findings** to see why something was flagged and **Audit history** to revisit a run. Press `Ctrl+C` in Terminal to stop the dashboard.
 
+## CLI language
+
+Put `--lang en` or `--lang ja` before the subcommand. Japanese is the default. This switches terminal help and errors. JSON output and exit codes keep their existing format. Use the language links inside the dashboard to switch that interface.
+
+```sh
+PYTHONPATH=src python3 -B -m llm_security_audit --lang en scan --help
+PYTHONPATH=src python3 -B -m llm_security_audit --lang ja scan --help
+```
+
 ## Scan your own GGUF
 
 From the project folder, paste the command below and leave the cursor at the end. Add a space after `--path`, drag your GGUF from Finder into Terminal, then press Return. This scans the one selected file. Computing SHA-256 can take time for large models.
 
 ```sh
-PYTHONPATH=src python3 -B -m llm_security_audit --config config/local.example.toml scan --file-only --progress --path
+PYTHONPATH=src python3 -B -m llm_security_audit --lang en --config config/local.example.toml scan --file-only --progress --path
 ```
 
 Once the scan finishes, start the dashboard with the default state directory and open the printed URL as in the demo.

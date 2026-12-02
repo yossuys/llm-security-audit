@@ -12,7 +12,9 @@ from pathlib import Path
 from .localfs import path_of, read_small
 
 class UserError(ValueError):
-    pass
+    def __init__(self, message, *, english=None):
+        super().__init__(message)
+        self.english = english
 
 
 RULE_VERSION = "1.2.0"
@@ -123,12 +125,13 @@ def load(path: str | None) -> Policy:
 
 def _scanner_python(scanner, name: str) -> Path | None:
     if not isinstance(scanner, dict) or set(scanner) - {"python"}:
-        raise UserError(f"{name}の設定が不正です")
+        raise UserError(f"{name}の設定が不正です", english=f"Invalid {name} configuration.")
     interpreter = scanner.get("python")
     if interpreter is None:
         return None
     if not isinstance(interpreter, str) or not interpreter or not Path(interpreter).expanduser().is_absolute():
-        raise UserError(f"{name}には専用Python環境の絶対パスを指定してください")
+        raise UserError(f"{name}には専用Python環境の絶対パスを指定してください",
+                        english=f"Specify an absolute path to the dedicated Python environment for {name}.")
     return path_of(interpreter)
 
 

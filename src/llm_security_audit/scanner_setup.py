@@ -59,15 +59,17 @@ def _builder(destination, work):
                f'(deny file-write* (require-not (require-any (subpath {writable}) (literal "/dev/null"))))')
     deadline = monotonic() + 600
 
-    def run(args, stage):
+    def run(args, stage, stage_en):
         try:
             check_time(deadline)
             status, output = _limited_process([str(SANDBOX), "-p", profile, *map(str, args)], work, deadline,
                                               env_overrides=BUILDER_ENV)
         except (OSError, LimitError, subprocess.SubprocessError) as error:
-            raise UserError(f"{stage}を完了できませんでした。macOS隔離とローカル資材を確認してください") from error
+            raise UserError(f"{stage}を完了できませんでした。macOS隔離とローカル資材を確認してください",
+                            english=f"Could not complete {stage_en}. Check macOS isolation and the local setup files.") from error
         if status:
-            raise UserError(f"{stage}に失敗しました。macOS隔離とローカル資材を確認してください")
+            raise UserError(f"{stage}に失敗しました。macOS隔離とローカル資材を確認してください",
+                            english=f"Failed during {stage_en}. Check macOS isolation and the local setup files.")
         return output
 
     return run
@@ -76,12 +78,12 @@ def _builder(destination, work):
 def _radar_mirror(run, source, work):
     mirror = work / "radar"
     run(["/usr/bin/git", "clone", "--no-local", "--no-checkout", "--no-tags", "--depth=1", "--template=",
-         "--", source.as_uri(), mirror], "GGUF Radarのローカルコピー")
+         "--", source.as_uri(), mirror], "GGUF Radarのローカルコピー", "the local GGUF Radar clone")
     git = ["/usr/bin/git", "-C", mirror]
-    head = run([*git, "rev-parse", "--verify", "HEAD"], "GGUF Radarのコミット確認")
+    head = run([*git, "rev-parse", "--verify", "HEAD"], "GGUF Radarのコミット確認", "GGUF Radar commit verification")
     if head.strip() != COMMIT.encode("ascii"):
         raise UserError("GGUF RadarのローカルGitリポジトリが固定コミットを指していません")
-    run([*git, "fsck", "--strict", "--no-reflogs", "--no-dangling", COMMIT], "GGUF RadarのGitハッシュ照合")
+    run([*git, "fsck", "--strict", "--no-reflogs", "--no-dangling", COMMIT], "GGUF RadarのGitハッシュ照合", "GGUF Radar Git object verification")
     return mirror
 
 
@@ -96,7 +98,9 @@ def _smoke_check(installed, work):
     scanners = {"modelaudit": scanner, "gguf-radar": radar}
     for name in installed:
         if scanners[name].reason != "ready":
-            raise UserError(f"{name}の固定版・macOS隔離の確認に失敗しました（{scanners[name].reason}）")
+            reason = scanners[name].reason
+            raise UserError(f"{name}の固定版・macOS隔離の確認に失敗しました（{reason}）",
+                            english=f"Could not verify the pinned {name} version and macOS isolation ({reason}).")
     checked = inspect(Artifact(fixture, fixture), policy, scanner, bytes(32), None, True, lambda *_: None, radar=radar)
     if checked["sha256"] != hashlib.sha256(payload).hexdigest() or fixture.read_bytes() != payload:
         raise UserError("合成GGUFのSHA-256または内容の確認に失敗しました")
@@ -105,7 +109,7 @@ def _smoke_check(installed, work):
         engine = scanners[name]
         check = checked["checks"].get(name.replace("-", "_"), {})
         if check.get("status") != "NO_FINDINGS":
-            raise UserError(f"{name}の合成GGUF検証に失敗しました")
+            raise UserError(f"{name}の合成GGUF検証に失敗しました", english=f"The {name} synthetic GGUF check failed.")
         result[name] = {"version": engine.version, "commit": engine.commit or None,
                         "isolation_verified": True, "synthetic_check": check["status"]}
     return result
@@ -154,16 +158,17 @@ def setup(engines, wheelhouses, dest, radar_source):
                 for engine in engines:
                     environment = destination / engine
                     python = environment / "bin/python"
-                    run([sys.executable, "-I", "-B", "-m", "venv", environment], f"{engine}の専用venv作成")
+                    run([sys.executable, "-I", "-B", "-m", "venv", environment], f"{engine}の専用venv作成",
+                        f"creation of the dedicated {engine} virtual environment")
                     pip = [python, "-I", "-B", "-m", "pip", "--isolated", "--no-input", "--disable-pip-version-check"]
                     install = [*pip, "install", "--no-index", "--no-cache-dir", "--no-deps", "--no-compile"]
                     requirements = [arg for name in ENGINE_LOCKS[engine] for arg in ("-r", work / name)]
                     run([*install, "--only-binary=:all:", "--require-hashes", *links, *requirements],
-                        f"{engine}の固定wheel導入（SHA-256照合）")
+                        f"{engine}の固定wheel導入（SHA-256照合）", f"{engine} wheel installation with SHA-256 verification")
                     if engine == "gguf-radar":
                         run([*install, "--no-build-isolation", f"gguf-radar @ git+{mirror.as_uri()}@{COMMIT}"],
-                            "GGUF Radarの固定コミット導入")
-                    run([*pip, "check"], f"{engine}の依存関係確認")
+                            "GGUF Radarの固定コミット導入", "installation from the pinned GGUF Radar commit")
+                    run([*pip, "check"], f"{engine}の依存関係確認", f"{engine} dependency verification")
                     installed[engine] = python
                 checks = _smoke_check(installed, work)
             config = destination / "scanners.toml"

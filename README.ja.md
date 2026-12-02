@@ -46,6 +46,15 @@ PYTHONPATH=src python3 -B -m llm_security_audit dashboard
 
 見終わったら、起動に使ったターミナルで `Ctrl+C` を押します。結果はこのMacに保存されるので、次回も同じコマンドで開けます。検査したはずのモデルが表示されない場合は、モデル検査とダッシュボードに同じ `--state-dir` を指定しているか確認してください。この3ステップでは、どちらも同じ既定の保存先を使います。
 
+## CLIの表示言語
+
+サブコマンドの前に `--lang en` または `--lang ja` を指定すると、端末のヘルプとエラーの表示言語を切り替えられます。既定は日本語です。JSON出力の形式と終了コードは共通です。ダッシュボードの表示言語は画面上部で選びます。
+
+```sh
+PYTHONPATH=src python3 -B -m llm_security_audit --lang ja scan --help
+PYTHONPATH=src python3 -B -m llm_security_audit --lang en scan --help
+```
+
 ## 合成サンプルで試す
 
 手順1の後、同じターミナルで以下を実行します。正常な合成GGUFと、末尾に無害なテキスト39バイトを加えた合成GGUFを一時フォルダに作り、その2ファイルだけを検査します。結果も同じ一時フォルダに保存します。

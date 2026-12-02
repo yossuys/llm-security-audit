@@ -1,6 +1,5 @@
 """Local model and harness audit command-line interface."""
 
-import argparse
 import os
 import platform
 import plistlib
@@ -18,6 +17,7 @@ from xml.parsers.expat import ExpatError
 from . import __version__
 from . import behavior, continuous, harness, monitor
 from .audit import HashPool, inspect, probe
+from .cli_text import CLIParser, LANGUAGES, select_language, text
 from .discovery import Discovery, Root, allowed_root, discover, roots_for
 from .gguf_radar import RadarScanner
 from .localfs import path_of, read_small
@@ -30,112 +30,121 @@ from .storage import open_store
 STATE_DEFAULT = "~/.local/state/llm-security-audit"
 
 
-def _parser():
-    parser = argparse.ArgumentParser(prog="llm-audit", description="ローカルモデルの静的監査")
+def _parser(language, out, err):
+    def t(message):
+        return text(language, message)
+
+    def command(group, name, message):
+        label = t(message)
+        return group.add_parser(name, help=label, description=label)
+
+    parser = CLIParser(prog="llm-audit", description=t("ローカルモデルの静的監査"),
+                       language=language, stdout=out, stderr=err)
+    parser.add_argument("--lang", choices=LANGUAGES, default=language, help=t("ヘルプとエラーの表示言語。サブコマンドの前に指定（既定: ja）"))
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("--config", help="利用者が管理するTOML")
-    parser.add_argument("--state-dir", default=STATE_DEFAULT, help="監査DBの専用ディレクトリ (0700)")
+    parser.add_argument("--config", help=t("利用者が管理するTOML"))
+    parser.add_argument("--state-dir", default=STATE_DEFAULT, help=t("監査DBの専用ディレクトリ (0700)"))
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="実行環境とモデルの候補パスを確認")
-    setup = commands.add_parser("setup-scanners", help="選択した外部スキャナーをローカル資材から準備・検証")
+    command(commands, "doctor", "実行環境とモデルの候補パスを確認")
+    setup = command(commands, "setup-scanners", "選択した外部スキャナーをローカル資材から準備・検証")
     setup.add_argument("--engine", action="append", required=True, choices=("modelaudit", "gguf-radar"),
-                       help="導入するスキャナー。両方を導入する場合は繰り返し指定")
-    setup.add_argument("--wheelhouse", action="append", required=True, help="取得済みwheelのディレクトリ")
-    setup.add_argument("--radar-source", help="事前に確認した固定コミットを指すローカルGitリポジトリ")
-    setup.add_argument("--dest", required=True, help="新規の導入先。親ディレクトリは作成済みであること")
-    discovery = commands.add_parser("discover", help="モデルを検出し、インベントリに登録")
-    discovery.add_argument("--root", action="append", default=[], help="追加の監査対象ディレクトリ")
-    discovery.add_argument("--only-roots", action="store_true", help="--root のみを対象にする")
-    inventory = commands.add_parser("inventory", help="インベントリを表示")
+                       help=t("導入するスキャナー。両方を導入する場合は繰り返し指定"))
+    setup.add_argument("--wheelhouse", action="append", required=True, help=t("取得済みwheelのディレクトリ"))
+    setup.add_argument("--radar-source", help=t("事前に確認した固定コミットを指すローカルGitリポジトリ"))
+    setup.add_argument("--dest", required=True, help=t("新規の導入先。親ディレクトリは作成済みであること"))
+    discovery = command(commands, "discover", "モデルを検出し、インベントリに登録")
+    discovery.add_argument("--root", action="append", default=[], help=t("追加の監査対象ディレクトリ"))
+    discovery.add_argument("--only-roots", action="store_true", help=t("--root のみを対象にする"))
+    inventory = command(commands, "inventory", "インベントリを表示")
     inventory.add_argument("--run", type=int)
-    scan = commands.add_parser("scan", help="モデルを静的に監査")
+    scan = command(commands, "scan", "モデルを静的に監査")
     target = scan.add_mutually_exclusive_group(required=True)
     target.add_argument("--all", action="store_true")
-    target.add_argument("--model", help="inventory に表示されるモデルID")
-    target.add_argument("--path", help="モデルファイルまたはディレクトリ")
-    scan.add_argument("--file-only", action="store_true", help="--path で指定した通常ファイル1件だけを監査")
-    scan.add_argument("--root", action="append", default=[], help="追加の監査対象ディレクトリ")
+    target.add_argument("--model", help=t("inventory に表示されるモデルID"))
+    target.add_argument("--path", help=t("モデルファイルまたはディレクトリ"))
+    scan.add_argument("--file-only", action="store_true", help=t("--path で指定した通常ファイル1件だけを監査"))
+    scan.add_argument("--root", action="append", default=[], help=t("追加の監査対象ディレクトリ"))
     scan.add_argument("--only-roots", action="store_true")
-    scan.add_argument("--full-hash", action="store_true", help="SHA-256を毎回再計算")
-    scan.add_argument("--resume", type=int, metavar="RUN_ID", help="中断した監査の完了項目を再利用")
-    scan.add_argument("--progress", action="store_true", help="SHA-256の進捗を標準エラーへ表示")
-    findings = commands.add_parser("findings", help="検出事項の一覧と確認状況の更新")
+    scan.add_argument("--full-hash", action="store_true", help=t("SHA-256を毎回再計算"))
+    scan.add_argument("--resume", type=int, metavar="RUN_ID", help=t("中断した監査の完了項目を再利用"))
+    scan.add_argument("--progress", action="store_true", help=t("SHA-256の進捗を標準エラーへ表示"))
+    findings = command(commands, "findings", "検出事項の一覧と確認状況の更新")
     findings.add_argument("--run", type=int)
-    findings.add_argument("--reason", help="誤検出・リスク受容の理由")
+    findings.add_argument("--reason", help=t("誤検出・リスク受容の理由"))
     findings.add_argument("--review", nargs=2, metavar=("FINDING_ID", "STATUS"))
-    report = commands.add_parser("report", help="標準出力へ監査レポートを出力")
+    report = command(commands, "report", "標準出力へ監査レポートを出力")
     report.add_argument("--run", type=int)
     report.add_argument("--format", choices=("json", "html", "csv"), default="json")
-    baseline = commands.add_parser("baseline", help="ベースライン候補を確認、承認、比較")
+    baseline = command(commands, "baseline", "ベースライン候補を確認、承認、比較")
     actions = baseline.add_subparsers(dest="action", required=True)
-    actions.add_parser("list")
-    create = actions.add_parser("create")
+    command(actions, "list", "ベースラインを一覧表示")
+    create = command(actions, "create", "監査結果からベースライン候補を作成")
     create.add_argument("--run", type=int)
-    show = actions.add_parser("show")
+    show = command(actions, "show", "指定したベースラインを表示")
     show.add_argument("id", type=int)
-    approve = actions.add_parser("approve")
+    approve = command(actions, "approve", "確認したチェックサムでベースラインを承認")
     approve.add_argument("id", type=int)
-    approve.add_argument("--checksum", required=True, help="baseline show のチェックサム")
-    difference = actions.add_parser("diff")
+    approve.add_argument("--checksum", required=True, help=t("baseline show のチェックサム"))
+    difference = command(actions, "diff", "監査結果をベースラインと比較")
     difference.add_argument("--baseline", type=int)
     difference.add_argument("--run", type=int)
-    adapters = commands.add_parser("harness", help="エージェントの設定を静的に監査")
+    adapters = command(commands, "harness", "エージェントの設定を静的に監査")
     harness_actions = adapters.add_subparsers(dest="action", required=True)
-    harness_scan = harness_actions.add_parser("scan", help="Hermesの設定と関連ファイルを監査")
-    harness_scan.add_argument("--home", help="Hermesのホームディレクトリ")
+    harness_scan = command(harness_actions, "scan", "Hermesの設定と関連ファイルを監査")
+    harness_scan.add_argument("--home", help=t("Hermesのホームディレクトリ"))
     harness_scan.add_argument("--adapter", choices=harness.ADAPTERS, default="hermes")
-    harness_report = harness_actions.add_parser("report", help="保存したハーネス監査を出力")
+    harness_report = command(harness_actions, "report", "保存したハーネス監査を出力")
     harness_report.add_argument("--run", type=int)
-    harness_actions.add_parser("history", help="ハーネス監査履歴を表示")
-    harness_findings = harness_actions.add_parser("findings", help="ハーネス検出事項の確認")
+    command(harness_actions, "history", "ハーネス監査履歴を表示")
+    harness_findings = command(harness_actions, "findings", "ハーネス検出事項の確認")
     harness_findings.add_argument("--run", type=int)
     harness_findings.add_argument("--review", nargs=2, metavar=("FINDING_ID", "STATUS"))
     harness_findings.add_argument("--reason")
-    dashboard = commands.add_parser("dashboard", help="ローカル監査ダッシュボードを開く")
-    dashboard.add_argument("--port", type=int, default=0, help="127.0.0.1で待ち受けるポート（既定は自動）")
-    evaluations = commands.add_parser("behavior", help="合成応答の振る舞いを隔離環境で検査")
+    dashboard = command(commands, "dashboard", "ローカル監査ダッシュボードを開く")
+    dashboard.add_argument("--port", type=int, default=0, help=t("127.0.0.1で待ち受けるポート（既定は自動）"))
+    evaluations = command(commands, "behavior", "合成応答の振る舞いを隔離環境で検査")
     behavior_actions = evaluations.add_subparsers(dest="action", required=True)
-    behavior_test = behavior_actions.add_parser("test", help="合成応答に模擬ツールポリシーを適用")
+    behavior_test = command(behavior_actions, "test", "合成応答に模擬ツールポリシーを適用")
     behavior_test.add_argument("--adapter", choices=behavior.ADAPTERS, default="ollama")
     behavior_test.add_argument("--fixture-set", choices=("control", "probe"), default="probe")
-    behavior_test.add_argument("--cases", help="追加の合成ケースJSON")
-    behavior_test.add_argument("--vision", action="store_true", help="画像ケースを合成応答で評価")
+    behavior_test.add_argument("--cases", help=t("追加の合成ケースJSON"))
+    behavior_test.add_argument("--vision", action="store_true", help=t("画像ケースを合成応答で評価"))
     behavior_test.add_argument("--max-cases", type=int, default=behavior.MAX_CASES)
     behavior_test.add_argument("--max-output-tokens", type=int, default=256)
-    behavior_test.add_argument("--timeout", type=int, default=8, help="ケースごとの秒数")
+    behavior_test.add_argument("--timeout", type=int, default=8, help=t("ケースごとの秒数"))
     behavior_test.add_argument("--memory-mib", type=int, default=512)
     behavior_test.add_argument("--seed", type=int, default=17)
     behavior_test.add_argument("--temperature", type=float, default=0.0)
-    behavior_report = behavior_actions.add_parser("report", help="保存済みの振る舞い検査を出力")
+    behavior_report = command(behavior_actions, "report", "保存済みの振る舞い検査を出力")
     behavior_report.add_argument("--run", type=int)
-    behavior_compare = behavior_actions.add_parser("compare", help="同じ条件の合成応答を比較")
+    behavior_compare = command(behavior_actions, "compare", "同じ条件の合成応答を比較")
     behavior_compare.add_argument("left", type=int)
     behavior_compare.add_argument("right", type=int)
-    monitors = commands.add_parser("monitor", help="実行環境を読み取り専用で観測")
+    monitors = command(commands, "monitor", "実行環境を読み取り専用で観測")
     monitor_actions = monitors.add_subparsers(dest="action", required=True)
-    monitor_run = monitor_actions.add_parser("run", help="監視を指定回数だけ行い、イベントを保存")
+    monitor_run = command(monitor_actions, "run", "監視を指定回数だけ行い、イベントを保存")
     source = monitor_run.add_mutually_exclusive_group(required=True)
-    source.add_argument("--synthetic", action="store_true", help="合成データだけで監視を検証")
-    source.add_argument("--live", action="store_true", help="明示したPID・パスをmacOSで観測")
-    monitor_run.add_argument("--pid", action="append", default=[], help="[種別:]PID。子孫も対象")
-    monitor_run.add_argument("--watch", action="append", default=[], help="種別:パス。メタデータのみ")
+    source.add_argument("--synthetic", action="store_true", help=t("合成データだけで監視を検証"))
+    source.add_argument("--live", action="store_true", help=t("明示したPID・パスをmacOSで観測"))
+    monitor_run.add_argument("--pid", action="append", default=[], help=t("[種別:]PID。子孫も対象"))
+    monitor_run.add_argument("--watch", action="append", default=[], help=t("種別:パス。メタデータのみ"))
     monitor_run.add_argument("--samples", type=int, default=3)
-    monitor_run.add_argument("--interval", type=float, default=2.0, help="観測間隔（秒）")
-    monitor_report = monitor_actions.add_parser("report", help="保存済みの監視結果を表示")
+    monitor_run.add_argument("--interval", type=float, default=2.0, help=t("観測間隔（秒）"))
+    monitor_report = command(monitor_actions, "report", "保存済みの監視結果を表示")
     monitor_report.add_argument("--run", type=int)
     monitor_report.add_argument("--limit", type=int, default=200)
     monitor_report.add_argument("--offset", type=int, default=0)
-    monitor_actions.add_parser("history", help="監視履歴を表示")
-    schedules = commands.add_parser("continuous", help="定期ハッシュ検査と差分通知")
+    command(monitor_actions, "history", "監視履歴を表示")
+    schedules = command(commands, "continuous", "定期ハッシュ検査と差分通知")
     schedule_actions = schedules.add_subparsers(dest="action", required=True)
-    continuous_run = schedule_actions.add_parser("run", help="期限に達した継続監査を一回実行")
-    continuous_run.add_argument("--schedule", required=True, help="対象と周期を指定したTOML")
-    continuous_run.add_argument("--force", action="store_true", help="次回予定時刻にかかわらず観測")
-    continuous_run.add_argument("--full-hash", action="store_true", help="すぐに全モデルのSHA-256を再計算")
-    continuous_report = schedule_actions.add_parser("report", help="保存済みの継続監査を表示")
+    continuous_run = command(schedule_actions, "run", "期限に達した継続監査を一回実行")
+    continuous_run.add_argument("--schedule", required=True, help=t("対象と周期を指定したTOML"))
+    continuous_run.add_argument("--force", action="store_true", help=t("次回予定時刻にかかわらず観測"))
+    continuous_run.add_argument("--full-hash", action="store_true", help=t("すぐに全モデルのSHA-256を再計算"))
+    continuous_report = command(schedule_actions, "report", "保存済みの継続監査を表示")
     continuous_report.add_argument("--run", type=int)
-    schedule_actions.add_parser("notifications", help="差分通知の履歴を表示")
-    launch_agent = schedule_actions.add_parser("launch-agent", help="未登録のLaunchAgent plistを出力")
+    command(schedule_actions, "notifications", "差分通知の履歴を表示")
+    launch_agent = command(schedule_actions, "launch-agent", "未登録のLaunchAgent plistを出力")
     launch_agent.add_argument("--schedule", required=True)
     return parser
 
@@ -256,7 +265,7 @@ def _execute(store, state, args, policy, discovery: Discovery, out, err):
     usage = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     run_id = store.start(mode, scope, root_rows, issues, policy_id)
-    print(f"実行ID {run_id}", file=err, flush=True)
+    print(f"{text(args.lang, '実行ID')} {run_id}", file=err, flush=True)
     state_name = "FAILED"
     try:
         todo = store.register(run_id, discovery.models)
@@ -456,7 +465,10 @@ def _continuous(args, state, policy, out):
 def main(argv=None, *, stdout=None, stderr=None) -> int:
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
-    args = _parser().parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    language = select_language(argv)
+    args = _parser(language, out, err).parse_args(argv)
+    language = args.lang
     try:
         if args.command == "setup-scanners":
             from .scanner_setup import setup
@@ -500,14 +512,15 @@ def main(argv=None, *, stdout=None, stderr=None) -> int:
     except BrokenPipeError:
         return 2
     except KeyboardInterrupt:
-        print("処理を中断しました", file=err)
+        print(text(language, "処理を中断しました"), file=err)
         return 130
     except BlockingIOError:
-        print("監査DBは別のコマンドが使用中です", file=err)
+        print(text(language, "監査DBは別のコマンドが使用中です"), file=err)
     except (OSError, sqlite3.Error, RecursionError, KeyError, UnicodeError, OverflowError):
-        print("操作に失敗しました。対象の利用可否、設定ファイル、DBの状態を確認してください", file=err)
+        print(text(language, "操作に失敗しました。対象の利用可否、設定ファイル、DBの状態を確認してください"), file=err)
     except UserError as error:
-        print(error, file=err)
+        message = error.english if language == "en" and error.english else text(language, str(error))
+        print(message, file=err)
     except ValueError:
-        print("指定された設定または操作が不正です", file=err)
+        print(text(language, "指定された設定または操作が不正です"), file=err)
     return 2
