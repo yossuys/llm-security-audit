@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-security-audit"
-version = "0.2.0"
+version = "0.2.1"
 description = "Offline static audit of local models and agent settings"
 readme = "README.md"
 license = "MIT"

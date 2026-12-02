@@ -1,4 +1,4 @@
-# LLM Security Audit v0.2.0
+# LLM Security Audit v0.2.1
 
 English · [日本語](README.ja.md)
 
@@ -12,7 +12,7 @@ Try the built-in scanner on two synthetic GGUF files, then compare the results i
 
 ### 1. Download and open the project
 
-1. From the repository’s main page on GitHub, choose **Code → Download ZIP** with the `main` branch selected. Double-click the ZIP in Finder to extract it.
+1. On the [v0.2.1 release page](https://github.com/yossuys/llm-security-audit/releases/tag/v0.2.1), choose **Assets → Source code (zip)**. Double-click the ZIP in Finder to extract it.
 2. Open **Terminal** and run `python3 --version`. If Python is missing or older than 3.12, use the macOS installer from Python.org and reopen Terminal. [Python for macOS](https://www.python.org/downloads/macos/)
 3. In Terminal, type `cd` followed by a space. Drag the extracted folder containing `README.md` and `src` into Terminal and press Return.
 

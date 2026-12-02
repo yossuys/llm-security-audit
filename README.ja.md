@@ -1,4 +1,4 @@
-# LLM Security Audit v0.2.0
+# LLM Security Audit v0.2.1
 
 [English](README.md) · 日本語
 
@@ -10,7 +10,7 @@ MacにあるGGUFを、モデルのロードや実行をせずに点検するツ�
 
 ### 1. 入手して開く
 
-1. GitHubのこのページで **Code → Download ZIP** を選び、ダウンロードしたZIPをFinderでダブルクリックして展開します。
+1. **Assets → Source code (zip)** を選び、ダウンロードしたZIPをFinderでダブルクリックして展開します。 [v0.2.1リリースページ](https://github.com/yossuys/llm-security-audit/releases/tag/v0.2.1)
 2. Macの「ターミナル」を開き、`python3 --version` と入力してReturnを押します。Python 3.12以上が表示されれば準備完了です。見つからない場合や3.11以前の場合は、Python公式サイトの **macOS installer** で導入し、ターミナルを開き直してください。 [PythonのmacOS版](https://www.python.org/downloads/macos/)
 3. ターミナルに `cd` と入力し、半角スペースを1つ入れます。Finderから展開したフォルダ（中に `README.md` と `src` があるフォルダ）をターミナルへドラッグし、Returnを押します。
 
