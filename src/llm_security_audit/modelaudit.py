@@ -131,13 +131,15 @@ if mode == "probe":
 BOOTSTRAP = RESOURCE_BOOTSTRAP + PACKAGE_BOOTSTRAP + ISOLATION_PROBE + '\nsys.argv = [spec["package"], *arguments]\n'
 
 
-def _limited_process(args: list[str], cwd: Path, deadline: float, stop=None) -> tuple[int, bytes]:
+def _limited_process(args: list[str], cwd: Path, deadline: float, stop=None, *, env_overrides=None) -> tuple[int, bytes]:
     env = {
         "PATH": "/usr/bin:/bin", "HOME": str(cwd), "TMPDIR": str(cwd),
         "LC_ALL": "C", "PROMPTFOO_DISABLE_TELEMETRY": "1", "NO_ANALYTICS": "1",
         "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
         "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1",
     }
+    if env_overrides:
+        env.update(env_overrides)
     child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, start_new_session=True)
     try:
@@ -255,9 +257,11 @@ def _incomplete(data: dict) -> bool:
 
 
 class IsolatedScanner:
-    def __init__(self, policy: Policy, state: Path, forbidden: list[Path], python: Path | None):
+    def __init__(self, policy: Policy, state: Path, forbidden: list[Path], python: Path | None, *,
+                 deadline: float = float("inf")):
         self.policy = policy
         self.state = state
+        self.deadline = deadline
         self.interpreter: Path | None = None
         self.site: Path | None = None
         self.runtime: Path | None = None
@@ -270,6 +274,7 @@ class IsolatedScanner:
             self.reason = "isolation_unavailable"
             return
         try:
+            check_time(deadline)
             self._prepare(python, forbidden)
             with tempfile.TemporaryDirectory(prefix="probe-", dir=state) as name:
                 probe = Path(name)
@@ -277,7 +282,9 @@ class IsolatedScanner:
                     outside.write(b"x")
                     outside.flush()
                     args = self.command(probe, "probe", outside.name, str(probe / "denied"))
-                    code, data = _limited_process(args, probe, monotonic() + min(10, policy.scanner_seconds))
+                    probe_deadline = min(deadline, monotonic() + min(10, policy.scanner_seconds))
+                    check_time(probe_deadline)
+                    code, data = _limited_process(args, probe, probe_deadline)
             if code in STARTUP_FAILURES and not data:
                 self.reason = STARTUP_FAILURES[code]
             elif code or data.strip() != b"isolated":
@@ -310,6 +317,7 @@ class IsolatedScanner:
         dependency_ids = []
         with os.scandir(site) as packages:
             for entry in packages:
+                check_time(self.deadline)
                 if entry.name.endswith(".dist-info"):
                     meta = entry.stat(follow_symlinks=False)
                     dependency_ids.append([entry.name, meta.st_ino, meta.st_mtime_ns, meta.st_ctime_ns])
@@ -339,8 +347,9 @@ class IsolatedScanner:
             return result("NOT_SCANNED", self.reason, self.version), []
         if size > self.policy.scanner_bytes:
             return result("INCOMPLETE", "staging_size_limit", self.version), []
-        deadline = monotonic() + self.policy.scanner_seconds
+        deadline = min(self.deadline, monotonic() + self.policy.scanner_seconds)
         try:
+            check_time(deadline)
             if shutil.disk_usage(self.state).free < size + 64 * 1024**2:
                 return result("INCOMPLETE", "staging_size_limit", self.version), []
             with tempfile.TemporaryDirectory(prefix="scan-", dir=self.state) as name:
@@ -364,6 +373,7 @@ class IsolatedScanner:
                     return result("ERROR", "changed_before_staging", self.version), []
                 target.chmod(0o400)
                 args = self.command(folder, "scan", *self.scan_arguments(target, size))
+                check_time(deadline)
                 code, output = _limited_process(args, folder, deadline, self.stop)
                 if code in STARTUP_FAILURES and not output:
                     return {**result("NOT_SCANNED", STARTUP_FAILURES[code], self.version), "exit_code": code}, []
@@ -392,8 +402,8 @@ from modelaudit.__main__ import _run
 _run()
 """
 
-    def __init__(self, policy: Policy, state: Path, forbidden: list[Path]):
-        super().__init__(policy, state, forbidden, policy.scanner_python)
+    def __init__(self, policy: Policy, state: Path, forbidden: list[Path], *, deadline: float = float("inf")):
+        super().__init__(policy, state, forbidden, policy.scanner_python, deadline=deadline)
 
     def scan(self, stream, size: int, digest: str, suffix: str | None,
              *, conventional_name: str = "") -> tuple[dict, list[dict]]:

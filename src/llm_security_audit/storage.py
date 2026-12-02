@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS continuous_state (
 CREATE TABLE IF NOT EXISTS continuous_notifications (
   run_id INTEGER PRIMARY KEY REFERENCES continuous_runs, status TEXT NOT NULL, data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS continuous_inspections (
+  scope TEXT NOT NULL, sha256 TEXT NOT NULL, profile TEXT NOT NULL,
+  data TEXT NOT NULL, PRIMARY KEY (scope, sha256, profile)
+);
 PRAGMA user_version = 1;
 """
 

@@ -77,12 +77,16 @@ def probe(artifact: Artifact) -> dict:
 
 
 def inspect(artifact: Artifact, policy: Policy, scanner: ExternalScanner, key: bytes, cached: dict | None,
-            full_hash: bool, progress, hashes: HashPool | None = None, radar: RadarScanner | None = None) -> dict:
+            full_hash: bool, progress, hashes: HashPool | None = None, radar: RadarScanner | None = None, *,
+            observed: dict | None = None, deadline: float = float("inf")) -> dict:
     start = monotonic()
     try:
+        check_time(deadline)
         with read_file(artifact.path) as (stream, info):
             file_stat = list(identity(info))
-            if not full_hash and cached and cached["stat"] == file_stat and all(
+            if observed is not None and file_stat != observed["stat"]:
+                raise ChangedError("file changed since observation")
+            if observed is None and not full_hash and cached and cached["stat"] == file_stat and all(
                 check["status"] not in {"NOT_SCANNED", "ERROR", "INCOMPLETE"}
                 for check in cached["checks"].values()
             ):
@@ -91,14 +95,18 @@ def inspect(artifact: Artifact, policy: Policy, scanner: ExternalScanner, key: b
             kind = identify(stream, artifact.logical, artifact.role, info.st_size)
             previous_digest = cached.get("sha256") if cached and cached["stat"] == file_stat else None
             def calculate():
-                return file_hash(stream, info.st_size, monotonic() + policy.hash_seconds, progress)
+                return file_hash(stream, info.st_size, min(deadline, monotonic() + policy.hash_seconds), progress)
 
-            digest = previous_digest if previous_digest and not full_hash else (
-                hashes.get(file_stat, calculate) if hashes is not None else calculate()
-            )
+            if observed is not None:
+                digest = observed["sha256"]
+            elif previous_digest and not full_hash:
+                digest = previous_digest
+            else:
+                digest = hashes.get(file_stat, calculate) if hashes is not None else calculate()
             verify_file(artifact.path, stream, info)
             layout = {}
-            local, observations = _internal(stream, artifact, kind, info.st_size, policy, key, layout)
+            local, observations = _internal(stream, artifact, kind, info.st_size, policy, key, layout,
+                                            min(deadline, monotonic() + 8))
             suffix = scanner_suffix(artifact.logical, kind)
             if suffix is None and (kind in TEXT_KINDS or artifact.role == "data"):
                 external, indicators = None, []
@@ -125,7 +133,7 @@ def inspect(artifact: Artifact, policy: Policy, scanner: ExternalScanner, key: b
                 output["findings"] += [{"engine": "gguf_radar", **item} for item in radar_findings]
             return output
     except LimitError:
-        return empty("INCOMPLETE", "hash_limit")
+        return empty("INCOMPLETE", "run_budget" if observed is not None else "hash_limit")
     except ChangedError:
         return empty("ERROR", "file_changed")
     except PermissionError:
@@ -134,8 +142,7 @@ def inspect(artifact: Artifact, policy: Policy, scanner: ExternalScanner, key: b
         return empty("ERROR", "file_unavailable")
 
 
-def _internal(stream, artifact: Artifact, kind: str, size: int, policy: Policy, key: bytes, layout):
-    deadline = monotonic() + 8
+def _internal(stream, artifact: Artifact, kind: str, size: int, policy: Policy, key: bytes, layout, deadline):
     inspector = Inspector(key, policy.allowed_domains, deadline, 1024**2)
     fields = {}
     metadata_id = None
@@ -147,6 +154,7 @@ def _internal(stream, artifact: Artifact, kind: str, size: int, policy: Policy, 
         inspector.add("FORMAT_MISMATCH", "MEDIUM", "header", "拡張子とファイルの内容シグネチャが一致しない",
                       "配布形式とファイルの出所を確認してください", "CONFIRMED")
     try:
+        check_time(deadline)
         if kind == "GGUF":
             values, omitted, tensor_elements = gguf_metadata(stream, size, policy.metadata_bytes, deadline, layout=layout)
             fields = inspector.gguf(values)

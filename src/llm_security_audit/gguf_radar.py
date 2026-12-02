@@ -36,8 +36,8 @@ class RadarScanner(IsolatedScanner):
     dependencies = DEPENDENCIES
     entry = "from gguf_radar.cli import main\nraise SystemExit(main())\n"
 
-    def __init__(self, policy, state, forbidden):
-        super().__init__(policy, state, forbidden, policy.radar_python)
+    def __init__(self, policy, state, forbidden, *, deadline=float("inf")):
+        super().__init__(policy, state, forbidden, policy.radar_python, deadline=deadline)
 
     def scan(self, stream, size, digest, kind, internal_status, layout):
         if kind != "GGUF":

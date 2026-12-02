@@ -37,6 +37,12 @@ def _parser():
     parser.add_argument("--state-dir", default=STATE_DEFAULT, help="監査DBの専用ディレクトリ (0700)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="実行環境とモデルの候補パスを確認")
+    setup = commands.add_parser("setup-scanners", help="選択した外部スキャナーをローカル資材から準備・検証")
+    setup.add_argument("--engine", action="append", required=True, choices=("modelaudit", "gguf-radar"),
+                       help="導入するスキャナー。両方を導入する場合は繰り返し指定")
+    setup.add_argument("--wheelhouse", action="append", required=True, help="取得済みwheelのディレクトリ")
+    setup.add_argument("--radar-source", help="事前に確認した固定コミットを指すローカルGitリポジトリ")
+    setup.add_argument("--dest", required=True, help="新規の導入先。親ディレクトリは作成済みであること")
     discovery = commands.add_parser("discover", help="モデルを検出し、インベントリに登録")
     discovery.add_argument("--root", action="append", default=[], help="追加の監査対象ディレクトリ")
     discovery.add_argument("--only-roots", action="store_true", help="--root のみを対象にする")
@@ -47,6 +53,7 @@ def _parser():
     target.add_argument("--all", action="store_true")
     target.add_argument("--model", help="inventory に表示されるモデルID")
     target.add_argument("--path", help="モデルファイルまたはディレクトリ")
+    scan.add_argument("--file-only", action="store_true", help="--path で指定した通常ファイル1件だけを監査")
     scan.add_argument("--root", action="append", default=[], help="追加の監査対象ディレクトリ")
     scan.add_argument("--only-roots", action="store_true")
     scan.add_argument("--full-hash", action="store_true", help="SHA-256を毎回再計算")
@@ -187,10 +194,13 @@ def _protect_state(state, roots):
 
 
 def _source(args, policy) -> list[Root]:
-    if args.command == "scan" and args.path is not None:
-        if args.root or args.only_roots:
-            raise UserError("--path と --root / --only-roots は組み合わせられません")
-        return [Root("custom", path_of(args.path), True)]
+    if args.command == "scan":
+        if args.path is not None:
+            if args.root or args.only_roots:
+                raise UserError("--path と --root / --only-roots は組み合わせられません")
+            return [Root("custom", path_of(args.path), True, file_only=args.file_only)]
+        if args.file_only:
+            raise UserError("--file-only には --path が必要です")
     if args.only_roots and not args.root:
         raise UserError("--only-roots には --root が必要です")
     return roots_for(policy, args.root, args.only_roots)
@@ -222,7 +232,8 @@ def _execute(store, state, args, policy, discovery: Discovery, out, err):
     issues = [{"application": app, "path": display(str(path)), "reason": reason}
               for app, path, reason in sorted(discovery.issues)]
     scope = store.id("scope", mode, getattr(args, "model", None) or "",
-                     canonical([[r.app, str(r.path)] for r in discovery.roots]))
+                     canonical([[r.app, str(r.path), "file_only"] if r.file_only else [r.app, str(r.path)]
+                                for r in discovery.roots]))
     forbidden = [r.path for r in discovery.roots] + [state]
     scanner = None if register_only else ExternalScanner(policy, state, forbidden)
     radar = RadarScanner(policy, state, forbidden) if not register_only and policy.radar_python else None
@@ -429,10 +440,11 @@ def _continuous(args, state, policy, out):
     if args.action in {"run", "launch-agent"}:
         plan = continuous.load_schedule(path_of(args.schedule))
         continuous.protect_state(plan, state)
+        config = path_of(args.config) if args.config else None
         if args.action == "launch-agent":
-            out.write(continuous.launch_agent(state, plan, path_of(args.config) if args.config else None))
+            out.write(continuous.launch_agent(state, plan, config))
             return 0
-        payload = continuous.run(state, plan, policy, force=args.force, full_hash=args.full_hash)
+        payload = continuous.run(state, plan, policy, force=args.force, full_hash=args.full_hash, config=config)
         _json(payload, out)
         return 3 if payload["status"] == "INCOMPLETE" else int(bool(payload.get("changes")))
     with open_store(state) as store:
@@ -446,6 +458,10 @@ def main(argv=None, *, stdout=None, stderr=None) -> int:
     err = stderr if stderr is not None else sys.stderr
     args = _parser().parse_args(argv)
     try:
+        if args.command == "setup-scanners":
+            from .scanner_setup import setup
+            _json(setup(args.engine, args.wheelhouse, args.dest, args.radar_source), out)
+            return 0
         policy = load(args.config)
         if args.command == "doctor":
             return _doctor(policy, out)

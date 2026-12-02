@@ -1,25 +1,73 @@
-# LLM Security Audit v0.1.0
+# LLM Security Audit v0.2.0
 
-macOS向けの実験版です。ローカルモデルをロードせずに、インベントリ、SHA-256、GGUF・Safetensorsの構造、テンプレート、関連する設定、前回からの差分を調べます。継続監査は対象の変更を記録します。ModelAuditやGGUF Radarによる静的検査は別途実行します。振る舞い検査は合成応答を対象とします。 [検査の限界](docs/limitations.md)
+macOS向けのローカルAI監査ツール（実験版）です。ダウンロードしたモデルを使う前に点検し、使い始めた後はファイルや設定の変化を記録できます。
 
-## 合成GGUFで試す
+[合成サンプルで試す](#最初の5分)
 
-macOSのターミナルで、リポジトリ直下から実行します。Python 3.12以降の標準ライブラリだけを使います。モデルや外部スキャナーのダウンロード、既存のモデルや設定の探索、LaunchAgentの登録は行いません。
+## どんな人に向いているか
+
+- Hugging FaceなどからGGUFの量子化モデルを入手し、Macで試す人。
+- Hermes Agentにファイル操作やコマンド実行を許可していて、権限設定がいつの間にか変わっていないか確認したい人。
+- 第三者のモデルを扱う際に、検査ツールの隔離方法と、どこまで検査したかも把握しておきたい人。
+
+## 使うと何が分かるか
+
+- **モデルを使う前に、確認すべき箇所が分かる。** GGUFのチャットテンプレートや、GGUF・Safetensorsのヘッダーを確認できます。任意の外部スキャナーを有効にすると、GGUFの末尾に追加されたデータなども調べられます。
+- **どのモデルがあり、前回から何が変わったか分かる。** Ollama、LM Studio、llama.cpp、Hugging Faceキャッシュ、Hermesの対象モデルを一覧にできます。SHA-256が変わったファイルや設定の変更は、ローカルの履歴で確認できます。
+- **Hermesに許可されている操作を見直せる。** ファイル操作、コマンド実行、外部通信に関わる設定上の権限と、前回からの差分を確認できます。モデル監査とHermes監査の結果は、同じMacの認証付きダッシュボードで見返せます。
+
+## 監査中の動作と検査範囲
+
+モデルや既存設定は読み取り専用で扱います。モデルのロードやHermesのフック・プラグインの起動を伴わず、シンボリックリンクの追跡を制限します。ModelAuditとGGUF Radarは、macOSの隔離を確認した上で、通信と書き込みを禁止し、CPU・メモリ・実行時間に上限を設けて実行します。監査結果はローカルに保存され、LaunchAgentの登録は利用者が行います。 [隔離の実機検証](docs/phase1-native-verification.md) [脅威モデル](docs/threat_model.md)
+
+**「検出0件」は、実施した検査の結果です。** レポートでは実施済みと未実施の検査を確認できます。未知のバックドアや、実モデルの応答が安全かどうかは評価範囲外です。 [検査の限界](docs/limitations.md)
+
+## 最初の5分
+
+正常な合成GGUFと、同じファイルの末尾に無害なテキスト39バイトを足した版を比べます。macOSのターミナルで、リポジトリ直下から実行してください。Python 3.12以降の標準ライブラリを使い、監査対象と保存先はこの手順で作る一時ディレクトリに限定します。
+
+| この手順で確認する項目 | `normal.gguf` | `trailing-data.gguf` |
+| --- | --- | --- |
+| 内蔵検査（GGUFヘッダー、メタデータ、テンソル記述子） | 検出事項なし | 検出事項なし |
+| SHA-256（ファイル全体） | 計算済み | 計算済み。正常版と異なる値 |
+| ModelAudit | 未実施（`NOT_SCANNED`） | 未実施（`NOT_SCANNED`） |
+| GGUF Radar | 未実施（未設定のためレポートに項目なし） | 未実施（未設定のためレポートに項目なし） |
+
+総合結果の `INCOMPLETE` と `scan` の終了コード `3` は、この例ではModelAuditが未実施であることを示します。内蔵検査の検出0件と、末尾データの検査状況は別々に確認できます。
 
 ```sh
-demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/llm-audit-demo.XXXXXX")
-python3.12 -B examples/make_sample_gguf.py "$demo_dir/sample.gguf"
-scan_status=0
-PYTHONPATH=src python3.12 -B -m llm_security_audit \
-  --config config/local.example.toml --state-dir "$demo_dir/state" \
-  scan --path "$demo_dir/sample.gguf" || scan_status=$?
-printf 'scan exit status: %s\n' "$scan_status"
-PYTHONPATH=src python3.12 -B -m llm_security_audit \
-  --config config/local.example.toml --state-dir "$demo_dir/state" \
-  report --format json
+(
+  set -e
+  demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/llm-audit-demo.XXXXXX")
+  mkdir "$demo_dir/models"
+  python3.12 -B examples/make_sample_gguf.py "$demo_dir/models/normal.gguf"
+  cp "$demo_dir/models/normal.gguf" "$demo_dir/models/trailing-data.gguf"
+  printf '%s' 'Synthetic non-executable trailing text.' >> "$demo_dir/models/trailing-data.gguf"
+
+  demo_audit() {
+    PYTHONPATH=src python3.12 -B -m llm_security_audit \
+      --config config/local.example.toml --state-dir "$demo_dir/state" "$@"
+  }
+
+  scan_status=0
+  demo_audit scan --path "$demo_dir/models" || scan_status=$?
+  case "$scan_status" in
+    0|3) ;;
+    *) exit "$scan_status" ;;
+  esac
+  demo_audit report --format html > "$demo_dir/report.html"
+  printf 'scan の終了コード %s\nHTMLレポート %s\n' "$scan_status" "$demo_dir/report.html"
+)
 ```
 
-`sample.gguf` 1件について、内蔵検査の `NO_FINDINGS` とSHA-256がレポートに表示されます。この例ではModelAuditを構成していないため、総合状態は `INCOMPLETE`、`scan` の終了コードは `3` です。サンプルにはゼロ値のテンソル1本だけが入っています。サンプルと監査DBは `$demo_dir` に保存されます。コマンド名の `python3.12` は、手元にある対応バージョンのPythonに置き換えられます。
+表示されたHTMLレポートを開き、「ファイル別結果」で2件を比較します。手元のPythonのコマンド名が異なる場合は `python3.12` を置き換えてください。
+
+外部スキャナーを有効にした実機検証では、同種の合成サンプルで次の結果を確認しました。 [実機検証記録](docs/phase1-native-verification.md#合成サンプルの結果)
+
+| 外部スキャナー | 正常な合成GGUF | 末尾に無害な39バイトを追加した合成GGUF |
+| --- | --- | --- |
+| ModelAudit | 検出事項なし（`NO_FINDINGS`） | 末尾データを検出（`FINDINGS`） |
+| GGUF Radar | 検出事項なし（`CLEAN`、部分検査） | 末尾の追加39バイトを検出（`SUSPICIOUS`） |
 
 ## インストール
 
@@ -86,23 +134,29 @@ llm-audit report --format csv > reports/audit.csv
 
 エラー・検査不完全と検出事項が同時に存在する場合は2または3が優先されます。検出事項は `findings` またはレポートで確認できます。 `baseline diff` の1は差分ありを示します。
 
-## ModelAuditを使う場合
+## 外部スキャナーのセットアップ
 
-専用のPython 3.12 venvと、ローカルに準備した `modelaudit==0.2.58` および依存wheelを用意します。macOS 14以降のApple Silicon向けに、解決済みの全wheelの版とSHA-256を固定しています。この固定構成にはONNX用の追加依存も含まれます。形式ごとのカバレッジは監査結果で確認できます。
+Apple SiliconのmacOS 14以降とCPython 3.12で使えます。事前に取得したwheelのディレクトリと、存在しない導入先を指定してください。次の例はModelAuditだけを導入します。GGUF Radar単独と併用の指定例は[導入手順](docs/gguf-radar.md#セットアップ補助コマンド)にあります。
 
 ```sh
-python3.12 -m venv .venv-modelaudit
-.venv-modelaudit/bin/python -m pip install --no-index --only-binary=:all: \
-  --find-links /path/to/local-wheelhouse --require-hashes -r config/modelaudit-requirements-macos-arm64.txt
+PYTHONPATH=src python3.12 -m llm_security_audit setup-scanners \
+  --engine modelaudit --wheelhouse /path/to/modelaudit-wheels \
+  --dest "$PWD/.venv-scanners"
 ```
+
+セットアップ中はmacOSでネットワークを遮断します。固定版とwheelのSHA-256を照合し、専用venvを作成します。選んだスキャナーが隔離下で合成GGUFの検査に成功すると、導入先に `scanners.toml` を作ります。利用時は、監査コマンドの前に `--config /path/to/scanners.toml` を指定します。この設定ではモデルの自動探索は無効です。
+
+## ModelAuditを使う場合
+
+固定版は `modelaudit==0.2.58` です。固定依存にはONNX用の追加依存も含まれます。形式ごとのカバレッジは監査結果で確認できます。
 
 `config/local.example.toml` の `[scanner].python` に専用venvのPythonの絶対パスを指定します。有効化後は、無害なフィクスチャの監査で `checks.modelaudit` を確認してください。macOSの隔離プローブ、スキャナーのバージョン確認、時間・容量・メモリ制限を通った場合だけスキャナーを使います。検査対象の内容は一時的な読み取り専用ステージにコピーします。サンドボックスの起動や準備に失敗した場合は `NOT_SCANNED`、タイムアウトは `INCOMPLETE`、失敗は `ERROR` と表示します。 [ModelAudit 0.2.58](https://pypi.org/project/modelaudit/0.2.58/) [公式スキャナー一覧](https://www.promptfoo.dev/docs/model-audit/scanners/)
 
 macOSで隔離実行を確認するには、専用venvの準備後に次の統合テストを実行します。一時ディレクトリ内でGGUF、GGML、Safetensors、Pickle、ONNX、PyTorch ZIPのサンプルを生成し、本番の隔離プローブと監査CLIを通します。出力の `verified` が `true` のとき、各形式の検査状態の記録、サンプルのSHA-256・内容の保持、隔離下のCPU・実行時間・出力・アドレス空間の上限が確認できています。PyTorch ZIPは、一時書き込みを禁止した隔離では部分検査として扱います。
 
 ```sh
-PYTHONPATH=src .venv-modelaudit/bin/python tests/verify_modelaudit_macos.py \
-  --scanner-python "$PWD/.venv-modelaudit/bin/python"
+PYTHONPATH=src python3.12 tests/verify_modelaudit_macos.py \
+  --scanner-python "$PWD/.venv-scanners/modelaudit/bin/python"
 ```
 
 ## GGUF Radarを使う場合
@@ -124,11 +178,11 @@ PYTHONPATH=src python3.12 -m unittest discover -s tests -v
 Hermesの設定を静的に監査し、ツール権限、承認設定、接続先の種別、MCP、指示・メモリ、Skills、プラグイン、Hooks、定期実行の情報を保存します。2回目以降は同じアダプターとホームの前回記録と比較します。YAML解析には `harness` オプションの `PyYAML==6.0.4` を使います。以下の例では、その依存を含むModelAudit用の仮想環境を使用します。
 
 ```sh
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src .venv-scanners/modelaudit/bin/python -m llm_security_audit \
   --state-dir data/local-audit harness scan --home ~/.hermes
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src .venv-scanners/modelaudit/bin/python -m llm_security_audit \
   --state-dir data/local-audit harness report
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src .venv-scanners/modelaudit/bin/python -m llm_security_audit \
   --state-dir data/local-audit dashboard
 ```
 
@@ -139,11 +193,11 @@ PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
 Ollama、LM Studio、llama.cpp形式の合成応答をmacOSの隔離プロセスで評価します。組み込みケースには通常応答、模擬ツール要求、外部資料内の合成ラベル、架空のカナリアが含まれます。
 
 ```sh
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit behavior test --adapter ollama --fixture-set control --vision
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit behavior test --adapter ollama --fixture-set probe --vision
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit behavior report
 ```
 
@@ -154,9 +208,9 @@ PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
 観測対象のPIDと子孫、通信相手のIPアドレスとポート、指定したファイルのメタデータ変化を記録します。合成モードは実環境を観測しません。
 
 ```sh
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit monitor run --synthetic
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit monitor report
 ```
 
@@ -167,14 +221,20 @@ PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
 明示したモデルルートと設定ファイルを、期限に達したときに観測します。新規モデル、SHA-256の変化、設定差分、観測できなかった範囲をSQLiteに保存します。通知の既定はローカル履歴です。
 
 ```sh
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit continuous run --schedule /path/to/schedule.toml
-PYTHONPATH=src .venv-modelaudit/bin/python -m llm_security_audit \
+PYTHONPATH=src python3.12 -m llm_security_audit \
+  --state-dir data/local-audit continuous report
+PYTHONPATH=src python3.12 -m llm_security_audit \
   --state-dir data/local-audit continuous notifications
 ```
+
+新規・変更モデルのファイルパスと手動で再検査するコマンドは、`continuous report` の `changes` に表示します。 [再検査の手順](docs/phase5-continuous.md#新規変更ファイルの再検査)
+
+詳細検査を自動で行う場合は、スケジュールに `auto_scan = true` を指定します。検査した内容はSHA-256で照合し、条件が同じ場合は既存の結果を再利用します。 [自動検査の設定と範囲](docs/phase5-continuous.md#詳細検査の自動実行を有効にする)
 
 LaunchAgentは、内容を確認できるplistとして出力できます。登録の前に対象と周期を確認してください。 [設定例・実行・登録手順](docs/phase5-continuous.md)
 
 ## ライセンス
 
-このプロジェクトは [Zero-Clause BSD（0BSD）](LICENSE) です。利用、改変、商用利用、再配布ができます。任意で導入するModelAudit、GGUF Radar、その依存パッケージにはそれぞれのライセンスが適用されます。
+このプロジェクトは [MITライセンス](LICENSE) です。利用、改変、商用利用、再配布ができます。コピーや実質的な部分を配布する際は、著作権表示とライセンス文を含めてください。任意で導入するModelAudit、GGUF Radar、その依存パッケージにはそれぞれのライセンスが適用されます。

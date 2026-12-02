@@ -45,20 +45,20 @@
 - 両エンジンの結果は維持する。ファイルとSHA-256が同一で検出カテゴリが一致する場合に限り、`related_findings` に関連を記録する。判定だけで悪意を確認済みとは扱わない。
 - 固定コミットの専用venvを用意し、macOSで両エンジンの隔離、リソース上限、合成GGUFの末尾検出を確認した。 [実機検証記録](phase1-native-verification.md)
 
-承認のうえで準備したローカルwheelhouseとGitミラーがある場合は、専用venvに固定したビルドツールと依存wheelをオフラインで導入する。署名が確認できたコミットを指定してGitミラーからインストールし、`--radar-python` を付けて合成フィクスチャの実機検証を行う。
+## セットアップ補助コマンド
+
+`setup-scanners` はApple SiliconのmacOS 14以降とCPython 3.12に対応します。実行前に、選んだスキャナーのロックファイルに対応するwheelを用意します。GGUF Radarには、公式配布元の署名を確認した固定コミット `4e10c418dd70c9d9b483af513930f3e6f7c20a8a` を `HEAD` に持つローカルGitリポジトリも指定します。補助コマンドはローカルコピーのコミットIDとGitオブジェクトの整合性を照合します。
 
 ```sh
-python3.12 -m venv .venv-gguf-radar
-.venv-gguf-radar/bin/python -m pip install --no-index --only-binary=:all: \
-  --find-links /path/to/approved-wheelhouse 'setuptools==83.0.0'
-.venv-gguf-radar/bin/python -m pip install --no-index --only-binary=:all: \
-  --find-links /path/to/approved-wheelhouse --require-hashes -r config/gguf-radar-requirements.txt
-.venv-gguf-radar/bin/python -m pip install --no-index --no-deps --no-build-isolation \
-  'gguf-radar @ git+file:///path/to/verified-gguf-radar@4e10c418dd70c9d9b483af513930f3e6f7c20a8a'
-PYTHONPATH=src .venv-modelaudit/bin/python tests/verify_modelaudit_macos.py \
-  --scanner-python "$PWD/.venv-modelaudit/bin/python" \
-  --radar-python "$PWD/.venv-gguf-radar/bin/python"
+PYTHONPATH=src python3.12 -m llm_security_audit setup-scanners \
+  --engine gguf-radar --wheelhouse /path/to/radar-wheels \
+  --radar-source /path/to/verified-gguf-radar \
+  --dest "$PWD/.venv-radar-setup"
 ```
+
+両方を導入する場合は `--engine modelaudit` と `--wheelhouse /path/to/modelaudit-wheels` を追加し、新しい導入先を指定します。全wheelを同じディレクトリに置く場合は、`--wheelhouse` を一度指定すれば使えます。
+
+ModelAuditの依存wheel、GGUF Radarの実行時依存とsetuptoolsをそれぞれSHA-256で照合します。導入処理はmacOSでネットワークと導入先外への書き込みを禁止します。資材が不足している場合は導入が止まります。選択したエンジンが固定版・macOS隔離のプローブを通過し、合成GGUFを正しく検査できると、新しい導入先に `scanners.toml` が作られます。既存の設定ファイルへの反映は、利用者が `--config` でこのファイルを指定する操作です。
 
 ## ModelAuditの通信とテンプレート対策
 

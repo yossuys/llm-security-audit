@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-security-audit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline static audit of local models and agent settings"
 readme = "README.md"
-license = "0BSD"
+license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = []
@@ -21,6 +21,13 @@ llm-audit = "llm_security_audit.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.data-files]
+"share/llm-security-audit" = [
+    "config/modelaudit-requirements-macos-arm64.txt",
+    "config/gguf-radar-requirements.txt",
+    "config/gguf-radar-build-requirements.txt",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shlex
 import stat
 import subprocess
 import sys
@@ -14,10 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, time
 
-from .audit import HashPool, file_hash
+from .audit import HashPool, file_hash, inspect
 from .discovery import Root, allowed_root, discover, excluded_file, role
+from .gguf_radar import RadarScanner
 from .localfs import ChangedError, LimitError, check_time, directory, identity, path_of, read_file, read_small, verify_file
-from .policy import APPLICATIONS, UserError, canonical, display
+from .modelaudit import ExternalScanner
+from .policy import APPLICATIONS, RULE_VERSION, UserError, canonical, display
+from .snapshot import inspection_status
 from .storage import now, open_store
 
 VERSION = "1.0.0"
@@ -41,6 +45,7 @@ class Schedule:
     full_hash_interval_seconds: int
     budget_seconds: int
     notification: str
+    auto_scan: bool = False
 
 
 def _range(raw, key, default, minimum, maximum):
@@ -77,7 +82,7 @@ def load_schedule(path):
     try:
         data = tomllib.loads(read_small(path, 64 * 1024).decode())
         if set(data) - {"model_roots", "model_files", "settings", "interval_seconds", "full_hash_interval_seconds",
-                        "budget_seconds", "notification"}:
+                        "budget_seconds", "notification", "auto_scan"}:
             raise ValueError("unknown fields")
         mapping = data.get("model_roots", {})
         if not isinstance(mapping, dict) or set(mapping) - APPLICATIONS:
@@ -101,7 +106,10 @@ def load_schedule(path):
         notification = data.get("notification", "local")
         if notification not in {"local", "macos"}:
             raise ValueError("invalid notification")
-        return Schedule(path, roots, settings, interval, full_interval, runtime, notification)
+        auto_scan = data.get("auto_scan", False)
+        if type(auto_scan) is not bool:
+            raise ValueError("invalid auto_scan")
+        return Schedule(path, roots, settings, interval, full_interval, runtime, notification, auto_scan)
     except (OSError, ValueError, TypeError, UnicodeError, RuntimeError) as error:
         raise UserError("継続監査の設定形式、上限、対象パスを確認してください") from error
 
@@ -195,18 +203,38 @@ def _setting_change(old, new, ident, name):
 
 
 class Cycle:
-    def __init__(self, store, plan, policy, stamp, force):
+    def __init__(self, store, plan, policy, stamp, force, state, config):
         self.store, self.plan, self.policy, self.stamp, self.force = store, plan, policy, stamp, force
         self.deadline = monotonic() + plan.budget_seconds
         self.pool = HashPool()
         self.remaining_files = MAX_FILES_PER_CYCLE
         self.explicit_settings = set(plan.settings)
+        self.scan_args = ["llm-audit", "--state-dir", str(state)]
+        if config is not None:
+            self.scan_args.extend(("--config", str(config)))
+        self.scan_paths_displayable = all(display(arg, 4096) == arg for arg in self.scan_args)
         self.counts = Counter({"hashed_files": 0, "reused_hashes": 0, "configuration_content_checks": 0,
                                "configuration_metadata_checks": 0})
         self.changes, self.issues = [], []
+        self.scan_targets = []
 
     def issue(self, ident, reason, name):
         self.issues.append({"id": ident, "name": name, "reason": reason})
+
+    def _rescan(self, path):
+        raw = str(path)
+        safe = display(raw, 4096)
+        if safe != raw or not self.scan_paths_displayable:
+            return {"path": safe, "rescan_command": None, "rescan_unavailable_reason": "path_not_displayable"}
+        command = shlex.join([*self.scan_args, "scan", "--path", raw, "--file-only", "--full-hash"])
+        return {"path": safe, "rescan_command": command}
+
+    def _model_change(self, kind, file_id, label, artifact, evidence, **details):
+        change = _change(kind, file_id, label, sha256=evidence["sha256"],
+                         **details, **self._rescan(artifact.path))
+        self.changes.append(change)
+        if self.plan.auto_scan and artifact.role in {"weight", "projector"}:
+            self.scan_targets.append((artifact, evidence, change))
 
     def _read_issue(self, ident, name, error):
         if isinstance(error, ChangedError):
@@ -274,8 +302,10 @@ class Cycle:
                 if evidence is not None:
                     files[file_id] = {"kind": kind, "name": label, "evidence": evidence}
                     if prior is None and previous["initialized"]:
-                        code = "SETTING_ADDED" if kind == "setting" else "MODEL_FILE_ADDED"
-                        self.changes.append(_change(code, file_id, label, scope=ident))
+                        if kind == "setting":
+                            self.changes.append(_change("SETTING_ADDED", file_id, label, scope=ident))
+                        else:
+                            self._model_change("MODEL_FILE_ADDED", file_id, label, artifact, evidence, scope=ident)
                 elif prior is not None:
                     files[file_id] = prior
         if file_limit:
@@ -310,8 +340,8 @@ class Cycle:
             self._read_issue(file_id, label, error)
             return None
         if previous and previous["sha256"] != current["sha256"]:
-            self.changes.append(_change("MODEL_HASH_CHANGED", file_id, label, previous_sha256=previous["sha256"],
-                                        sha256=current["sha256"]))
+            self._model_change("MODEL_HASH_CHANGED", file_id, label, artifact, current,
+                               previous_sha256=previous["sha256"])
         return current
 
     def collect(self, previous):
@@ -329,8 +359,51 @@ class Cycle:
                 settings[ident] = former
         return {"roots": roots, "settings": settings, "issues": self.issues}
 
+    def inspect_changes(self, scope, state):
+        if not self.scan_targets:
+            return
+        # Use the observed artifact and file identity, never the displayed command or path.
+        forbidden = [state, self.plan.path, *self.plan.settings, *(root.path for root in self.plan.roots)]
+        policy = self.policy
+        scanner = ExternalScanner(policy, state, forbidden, deadline=self.deadline)
+        radar = RadarScanner(policy, state, forbidden, deadline=self.deadline) if policy.radar_python else None
+        settings = canonical([
+            RULE_VERSION, list(policy.allowed_domains), policy.metadata_bytes, policy.text_bytes,
+            policy.scanner_seconds, policy.scanner_memory_mib, policy.scanner_bytes,
+            scanner.cache_key, radar.cache_key if radar else None,
+        ])
+        attempted = {}
+        for artifact, evidence, change in self.scan_targets:
+            profile = self.store.id("continuous-inspection", settings, artifact.role, artifact.logical.suffix.casefold())
+            cache_key = scope, evidence["sha256"], profile
+            cached = attempted.get(cache_key)
+            if cached is None:
+                row = self.store.conn.execute(
+                    "SELECT data FROM continuous_inspections WHERE scope=? AND sha256=? AND profile=?", cache_key
+                ).fetchone()
+                cached = json.loads(row["data"]) if row is not None else None
+            if cached is not None:
+                change["auto_scan"] = {"disposition": "REUSED", **cached}
+                continue
+            if monotonic() >= self.deadline:
+                change["auto_scan"] = {"disposition": "SKIPPED", "status": "NOT_SCANNED", "reason": "run_budget"}
+                continue
+            checked = inspect(artifact, policy, scanner, self.store.key, None, False, lambda *_: None, radar=radar,
+                              observed=evidence, deadline=self.deadline)
+            checks = checked["checks"]
+            summary = {"status": inspection_status(checks), "inspected_at": now(), "checks": checks,
+                       "finding_count": len(checked["findings"])}
+            if checked["sha256"] != evidence["sha256"]:
+                change["auto_scan"] = {"disposition": "FAILED", **summary}
+                continue  # There is no verified inspection to reuse.
+            change["auto_scan"] = {"disposition": "SCANNED", **summary, "findings": checked["findings"]}
+            attempted[cache_key] = summary
+            if not any(item["status"] in {"INCOMPLETE", "ERROR"} for item in checks.values()):
+                self.store.conn.execute("INSERT INTO continuous_inspections VALUES (?,?,?,?)",
+                                        (*cache_key, canonical(summary)))
 
-def run(state, plan, policy, *, force=False, full_hash=False):
+
+def run(state, plan, policy, *, force=False, full_hash=False, config=None):
     stamp = int(time())
     with open_store(state) as store:
         scope = _scope(store, plan)
@@ -341,15 +414,16 @@ def run(state, plan, policy, *, force=False, full_hash=False):
             skipped = True
         else:
             past = json.loads(previous["snapshot"]) if previous else {"roots": {}, "settings": {}}
-            cycle = Cycle(store, plan, policy, stamp, full_hash)
+            cycle = Cycle(store, plan, policy, stamp, full_hash, state, config)
             snapshot = cycle.collect(past)
+            cycle.inspect_changes(scope, state)
             past_gaps = {canonical(gap) for gap in past.get("issues", [])}
             gaps = {canonical(gap) for gap in cycle.issues}
             coverage = {"new": len(gaps - past_gaps), "resolved": len(past_gaps - gaps)}
             data = {"scope": scope, "status": "INCOMPLETE" if cycle.issues else "COMPLETE",
                     "finished": now(), "next_due_at": _timestamp(stamp + plan.interval_seconds),
                     "interval_seconds": plan.interval_seconds, "full_hash_interval_seconds": plan.full_hash_interval_seconds,
-                    "full_hash_requested": full_hash, "counts": dict(cycle.counts),
+                    "full_hash_requested": full_hash, "auto_scan_enabled": plan.auto_scan, "counts": dict(cycle.counts),
                     "model_count": sum(len(root["models"]) for root in snapshot["roots"].values()),
                     "settings_observed": sum(setting["present"] for setting in snapshot["settings"].values()),
                     "changes": cycle.changes, "issues": cycle.issues, "coverage_changes": coverage}
