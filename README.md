@@ -1,10 +1,16 @@
-# LLM Security Audit v0.2.1
+# LLM Security Audit
 
 English · [日本語](README.ja.md)
 
-Inspect GGUF files on your Mac without loading the model. The local dashboard shows what ran, what was found, and which checks were skipped. You can also review Hermes Agent permissions and track changes to local models and settings.
+**A GGUF security scanner for local LLMs on macOS.**
 
-[First five minutes](#first-five-minutes) · [What gets checked](#what-gets-checked) · [Optional scanners](#optional-scanners)
+Downloaded a GGUF and want to look inside before running it? Inspect its structure and chat template without loading the model. Use the local dashboard to see findings, which checks ran, and what they covered. You can also audit Hermes Agent permissions and track changes to model files and settings.
+
+[First five minutes](#first-five-minutes) · [What gets checked](#what-gets-checked) · [Optional scanners](#optional-scanners) · [Latest release](https://github.com/yossuys/llm-security-audit/releases/latest)
+
+![Local dashboard showing the built-in scan and the skipped ModelAudit check for a synthetic GGUF file](docs/dashboard-demo.en.png)
+
+The demo uses a synthetic GGUF. The dashboard lists the built-in scan and shows that ModelAudit was skipped. A zero-finding result applies only to the checks that ran.
 
 ## First five minutes
 
